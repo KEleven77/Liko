@@ -33,8 +33,10 @@ import { formatTrafficResetLabel, resolveTrafficUsage, trafficTypeLabel, type Tr
 import { resolveOsInfo } from "@/components/ui/OsLogo";
 import {
   hasHomepagePingTaskBinding,
+  invertHomepagePingTaskBindings,
   isHomepageMultiPingConfigured,
   resolveIpv6HomepageTaskIds,
+  retainKnownPingTaskIds,
   sortHomepagePingTaskIds,
 } from "@/utils/pingTasks";
 
@@ -88,17 +90,25 @@ export function useNodeCardModel(
     isHomepageMultiPingConfigured(homepageMultiPingTaskIds);
   const hasNodePingOverride = Object.hasOwn(homepagePingTaskIdsByClient, uuid);
   const publicTasks = usePublicPingTasks(hasNodePingOverride
-    ? Boolean(homepagePingTaskIdsByClient[uuid]?.length) : multiPingConfigured);
+    ? Boolean(homepagePingTaskIdsByClient[uuid]?.length)
+    : enableHomepageMultiPing || hasHomepagePingTaskBinding(uuid, homepagePingBindings));
   const defaultTaskIds = useMemo(() => resolveIpv6HomepageTaskIds(
     uuid, meta?.ipv6, homepageMultiPingTaskIds, publicTasks.data ?? [], homepageIpv6PingTaskIds,
   ), [uuid, meta?.ipv6, homepageMultiPingTaskIds, publicTasks.data, homepageIpv6PingTaskIds]);
-  const nodePingTaskIds = useMemo(() => sortHomepagePingTaskIds(
-    hasNodePingOverride ? homepagePingTaskIdsByClient[uuid] ?? EMPTY_PING_TASK_IDS : defaultTaskIds,
-    publicTasks.data ?? [],
-  ), [hasNodePingOverride, homepagePingTaskIdsByClient, uuid, defaultTaskIds, publicTasks.data]);
+  const nodePingTaskIds = useMemo(() => {
+    const selected = hasNodePingOverride ? homepagePingTaskIdsByClient[uuid] ?? EMPTY_PING_TASK_IDS : defaultTaskIds;
+    const tasks = publicTasks.data;
+    if (!tasks) return selected;
+    return sortHomepagePingTaskIds(retainKnownPingTaskIds(selected, new Set(tasks.map((task) => task.id))), tasks);
+  }, [hasNodePingOverride, homepagePingTaskIdsByClient, uuid, defaultTaskIds, publicTasks.data]);
   const nodeMultiPingConfigured = hasNodePingOverride
     ? nodePingTaskIds.length > 0
-    : multiPingConfigured;
+    : enableHomepageMultiPing && nodePingTaskIds.length > 0;
+  const hasSinglePingBinding = useMemo(() => {
+    if (multiPingConfigured || hasNodePingOverride) return false;
+    const taskId = invertHomepagePingTaskBindings(homepagePingBindings).get(uuid);
+    return taskId != null && (!publicTasks.data || publicTasks.data.some((task) => task.id === taskId));
+  }, [multiPingConfigured, hasNodePingOverride, homepagePingBindings, uuid, publicTasks.data]);
   const multiPingActive = includeMultiPing && nodeMultiPingConfigured;
   const singlePingOverview = useNodePingOverview(uuid, !nodeMultiPingConfigured);
   const realPingLines = useNodePingOverviewLines(uuid, nodeMultiPingConfigured);
@@ -114,8 +124,8 @@ export function useNodeCardModel(
     () =>
       hasNodePingOverride
         ? nodePingTaskIds.length > 0
-        : multiPingConfigured || hasHomepagePingTaskBinding(uuid, homepagePingBindings),
-    [hasNodePingOverride, homepagePingBindings, multiPingConfigured, nodePingTaskIds.length, uuid],
+        : nodeMultiPingConfigured || hasSinglePingBinding,
+    [hasNodePingOverride, hasSinglePingBinding, nodeMultiPingConfigured, nodePingTaskIds.length],
   );
   const now = useHourlyClock();
   const ping = useFakePingFallback(

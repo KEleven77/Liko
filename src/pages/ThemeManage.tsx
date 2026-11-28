@@ -32,6 +32,7 @@ import {
   getAdminClients,
   getAdminPingTasks,
   getNodes,
+  getPublic,
   saveThemeSettings,
 } from "@/services/api";
 import type { AdminClient, PingTask, ThemeSettings } from "@/types/komari";
@@ -58,8 +59,10 @@ import {
 import {
   assignHomepageMultiPingTask,
   comparePingTasks,
+  cleanDeletedHomepagePingTasks,
   isIpv6PingTask,
   resolveIpv6HomepageTaskIds,
+  retainKnownPingTaskIds,
   sortHomepagePingTaskIds,
   HOMEPAGE_MULTI_PING_MAX_COUNT,
   HOMEPAGE_MULTI_PING_TASK_COUNT,
@@ -581,10 +584,14 @@ export function ThemeManage() {
   const {
     data: pingTasks,
     error: tasksError,
+    isFetching: tasksFetching,
+    dataUpdatedAt: tasksUpdatedAt,
   } = useQuery({
     queryKey: ["admin", "ping-tasks"],
     queryFn: ({ signal }) => getAdminPingTasks({ signal }),
     staleTime: 30_000,
+    refetchOnMount: "always",
+    refetchInterval: 30_000,
     retry: false,
   });
   const {
@@ -615,6 +622,10 @@ export function ThemeManage() {
   }, []);
 
   const sortedTasks = useMemo(() => sortTasks(pingTasks ?? []), [pingTasks]);
+  const knownPingTaskIds = useMemo(() => pingTasks && new Set(pingTasks.map((task) => task.id)), [pingTasks]);
+  const visibleDefaultPingIds = useMemo(() => retainKnownPingTaskIds(
+    draft.homepageMultiPingTaskIds, knownPingTaskIds,
+  ), [draft.homepageMultiPingTaskIds, knownPingTaskIds]);
   const sortedClients = useMemo(() => sortClients(adminClients ?? []), [adminClients]);
   // 后端实际存在的分组,按首页 Tab 的渲染顺序排列(已配置的在前,未排序的在后)。
   // 用户直接拖动这个列表来调整顺序。
@@ -652,9 +663,13 @@ export function ThemeManage() {
       if (rawValue === "") return;
       const parsedId = Number(rawValue);
       if (!Number.isSafeInteger(parsedId) || parsedId <= 0) return;
-      commitMultiPingTaskIds((current) => assignHomepageMultiPingTask(current, slot, parsedId));
+      commitMultiPingTaskIds((current) => {
+        const selected = retainKnownPingTaskIds(current, knownPingTaskIds);
+        if (slot === selected.length) return [...new Set([...selected, parsedId])];
+        return assignHomepageMultiPingTask(selected, slot, parsedId);
+      });
     },
-    [commitMultiPingTaskIds],
+    [commitMultiPingTaskIds, knownPingTaskIds],
   );
 
   const filteredPremiumClients = useMemo(
@@ -679,9 +694,9 @@ export function ThemeManage() {
   const serverPingDefaults = useMemo(() => new Map(allMeta.map((node) => [
     node.uuid,
     sortHomepagePingTaskIds(resolveIpv6HomepageTaskIds(
-      node.uuid, node.ipv6, draft.homepageMultiPingTaskIds, sortedTasks, draft.homepageIpv6PingTaskIds,
+      node.uuid, node.ipv6, visibleDefaultPingIds, sortedTasks, draft.homepageIpv6PingTaskIds,
     ), sortedTasks),
-  ])), [allMeta, draft.homepageMultiPingTaskIds, draft.homepageIpv6PingTaskIds, sortedTasks]);
+  ])), [allMeta, visibleDefaultPingIds, draft.homepageIpv6PingTaskIds, sortedTasks]);
   const premiumRateQuery = useQuery({
     queryKey: ["cost-rates", sourceThemeSettings.costRateApiUrl],
     queryFn: ({ signal }) => getExchangeRates(sourceThemeSettings.costRateApiUrl, { signal }),
@@ -799,9 +814,6 @@ export function ThemeManage() {
   );
   const draftCostRateApiUrlInvalid =
     draft.costRateApiUrl.trim() !== "" && !isCostRateApiUrlValid(draft.costRateApiUrl.trim());
-  const draftMultiPingInvalid =
-    draft.homepageMultiPingTaskIds.length !== HOMEPAGE_MULTI_PING_TASK_COUNT;
-
   // 由当前草稿拼出的设置 payload,保存请求和 dirty 判断都用它。草稿字段与设置同名,这里只做
   // 「编辑态 → 存储态」的换形与归一化;文本域(hiddenNodesText/costIgnoredText)和 ratingLabels
   // 解构出来换回存储字段,其余原样透传。
@@ -856,6 +868,36 @@ export function ThemeManage() {
     seedDrafts(sourceThemeSettings);
   }, [config, isDirty, sourceSignature, sourceThemeSettings, seedDrafts]);
 
+  const lastCleanupAttempt = useRef("");
+  useEffect(() => {
+    if (!config?.theme || !knownPingTaskIds || tasksFetching || tasksError || isDirty || savingDraftRef.current) return;
+    const current = config.theme_settings ?? {};
+    const cleaned = cleanDeletedHomepagePingTasks(current, knownPingTaskIds);
+    if (JSON.stringify(cleaned) === JSON.stringify(current)) return;
+    const attempt = JSON.stringify([config.theme, tasksUpdatedAt, current]);
+    if (lastCleanupAttempt.current === attempt) return;
+    lastCleanupAttempt.current = attempt;
+    const submittedEditVersion = editVersionRef.current;
+    savingDraftRef.current = draft;
+    setSaving(true);
+    void (async () => {
+      try {
+        const latest = await getPublic();
+        if (latest.theme !== config.theme || editVersionRef.current !== submittedEditVersion) return;
+        const settings = latest.theme_settings ?? {};
+        const next = cleanDeletedHomepagePingTasks(settings, knownPingTaskIds);
+        if (JSON.stringify(next) !== JSON.stringify(settings)) {
+          await saveThemeSettings(config.theme, next);
+        }
+        await queryClient.invalidateQueries({ queryKey: ["public"] });
+      } catch {
+        setError("无法自动清理已删除的探测任务，下次刷新任务列表时将重试。");
+      } finally {
+        savingDraftRef.current = null;
+        setSaving(false);
+      }
+    })();
+  }, [config, draft, isDirty, knownPingTaskIds, tasksError, tasksFetching, tasksUpdatedAt]);
 
   const handleSave = async () => {
     if (!config?.theme) {
@@ -864,8 +906,7 @@ export function ThemeManage() {
     }
     if (
       savingDraftRef.current ||
-      draftCostRateApiUrlInvalid ||
-      draftMultiPingInvalid
+      draftCostRateApiUrlInvalid
     ) {
       return;
     }
@@ -880,7 +921,13 @@ export function ThemeManage() {
         ...draftThemeSettings,
       };
       delete nextSettings.homepagePingTask;
-      await saveThemeSettings(config.theme, nextSettings);
+      const cleaned = knownPingTaskIds && !tasksError
+        ? cleanDeletedHomepagePingTasks(nextSettings, knownPingTaskIds)
+        : nextSettings;
+      await saveThemeSettings(config.theme, cleaned);
+      if (editVersionRef.current === submittedEditVersion) {
+        seedDrafts(normalizeThemeSettings(cleaned));
+      }
       await queryClient.invalidateQueries({ queryKey: ["public"] });
       if (editVersionRef.current === submittedEditVersion) {
         setMessage("主题设置已保存");
@@ -988,12 +1035,11 @@ export function ThemeManage() {
           <button
             type="button"
             onClick={handleSave}
-            title={saving ? "正在保存主题设置" : draftCostRateApiUrlInvalid ? "汇率接口地址无效" : draftMultiPingInvalid ? "请配置三条默认探测任务" : !isDirty ? "没有待保存的修改" : "保存主题设置"}
+            title={saving ? "正在保存主题设置" : draftCostRateApiUrlInvalid ? "汇率接口地址无效" : !isDirty ? "没有待保存的修改" : "保存主题设置"}
             disabled={
               !isDirty ||
               saving ||
-              draftCostRateApiUrlInvalid ||
-              draftMultiPingInvalid
+              draftCostRateApiUrlInvalid
             }
             className="theme-manage-button is-compact is-primary"
           >
@@ -1564,8 +1610,8 @@ export function ThemeManage() {
                         client.uuid,
                       );
                       const selectedIds = hasOverride
-                        ? draft.homepagePingTaskIdsByClient[client.uuid] ?? []
-                        : serverPingDefaults.get(client.uuid) ?? draft.homepageMultiPingTaskIds;
+                        ? retainKnownPingTaskIds(draft.homepagePingTaskIdsByClient[client.uuid] ?? [], knownPingTaskIds)
+                        : serverPingDefaults.get(client.uuid) ?? visibleDefaultPingIds;
                       return (
                         <details
                           key={client.uuid}
@@ -1642,7 +1688,7 @@ export function ThemeManage() {
                       </div>
 
                       <div className="grid gap-3 md:grid-cols-2">
-                        {draft.homepageMultiPingTaskIds.map((taskId, slot) => (
+                        {Array.from({ length: HOMEPAGE_MULTI_PING_TASK_COUNT }, (_, slot) => (
                           <div
                             key={slot}
                             className="flex items-center justify-between gap-2 rounded-[10px] border border-(--hairline) px-3 py-2 min-w-0"
@@ -1651,10 +1697,12 @@ export function ThemeManage() {
                               槽位 #{slot + 1}
                             </span>
                             <SettingSelect
-                              value={String(taskId)}
+                              value={String(visibleDefaultPingIds[slot] ?? "")}
+                              disabled={slot > visibleDefaultPingIds.length}
                               onChange={(event) => patchMultiPingTask(slot, event.target.value)}
                               wrapperClassName="flex-1 min-w-0"
                             >
+                              <option value="" disabled>请选择探测线路</option>
                               {sortedTasks.map((task) => (
                                 <option key={task.id} value={task.id}>
                                   {task.name || `线路 #${task.id}`}
@@ -1664,11 +1712,6 @@ export function ThemeManage() {
                           </div>
                         ))}
                       </div>
-                      {draftMultiPingInvalid && (
-                        <p className="mt-1 text-[11px] leading-relaxed text-(--status-error)" role="alert">
-                          请选择 {HOMEPAGE_MULTI_PING_TASK_COUNT} 条默认展示线路。
-                        </p>
-                      )}
                     </div>
                     <div className="surface-inset flex flex-col gap-3 px-4 py-4">
                       <div>

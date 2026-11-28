@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   assignHomepageMultiPingTask,
+  cleanDeletedHomepagePingTasks,
+  normalizeDefaultHomepagePingTaskIds,
   HOMEPAGE_MULTI_PING_MAX_COUNT,
   HOMEPAGE_MULTI_PING_MIN_COUNT,
   isHomepageMultiPingConfigured,
@@ -13,6 +15,35 @@ import {
   sortHomepagePingTaskIds,
   resolveHomepagePingTaskIdsByClient,
 } from "@/utils/pingTasks";
+
+describe("deleted homepage probe cleanup", () => {
+  it("removes missing references while preserving unrelated settings and explicit overrides", () => {
+    const knownIds = new Set([2, 3, 7]);
+    const cleaned = cleanDeletedHomepagePingTasks({
+      homepageMultiPingTaskIds: [1, 2, 3],
+      homepageIpv6PingTaskIds: [6, 7, 0],
+      homepagePingTaskIdsByClient: { a: [2, 5], b: [5], c: [] },
+      homepagePingBindings: { 2: ["a"], 5: ["b"] },
+      homepagePingTask: 5,
+      otherSetting: "keep",
+    }, knownIds);
+    expect(cleaned).toEqual({
+      homepageMultiPingTaskIds: [2, 3],
+      homepageIpv6PingTaskIds: [0, 7, 0],
+      homepagePingTaskIdsByClient: { a: [2], b: [], c: [] },
+      homepagePingBindings: { 2: ["a"] },
+      otherSetting: "keep",
+    });
+    expect(cleanDeletedHomepagePingTasks(cleaned, knownIds)).toEqual(cleaned);
+    expect(normalizeDefaultHomepagePingTaskIds(cleaned.homepageMultiPingTaskIds)).toEqual([2, 3]);
+  });
+
+  it("persists an empty default when the task directory is empty", () => {
+    const cleaned = cleanDeletedHomepagePingTasks({}, new Set());
+    expect(cleaned.homepageMultiPingTaskIds).toEqual([]);
+    expect(normalizeDefaultHomepagePingTaskIds(cleaned.homepageMultiPingTaskIds)).toEqual([]);
+  });
+});
 
 describe("homepage task order", () => {
   it("matches backend weight and ID order across IPv4 and IPv6 selections", () => {

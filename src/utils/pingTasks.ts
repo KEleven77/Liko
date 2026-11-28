@@ -1,3 +1,5 @@
+import type { ThemeSettings } from "@/types/komari";
+
 export type HomepagePingTaskBindings = Record<string, string[]>;
 export type HomepagePingTaskIdsByClient = Record<string, number[]>;
 
@@ -66,11 +68,46 @@ export function resolveIpv6HomepageTaskIds(
 }
 
 export function normalizeDefaultHomepagePingTaskIds(value: unknown): number[] {
-  const selected = normalizeHomepageMultiPingTaskIds(value);
-  for (const taskId of DEFAULT_HOMEPAGE_MULTI_PING_TASK_IDS) {
-    if (!selected.includes(taskId)) selected.push(taskId);
+  return Array.isArray(value)
+    ? normalizeHomepageMultiPingTaskIds(value).slice(0, HOMEPAGE_MULTI_PING_TASK_COUNT)
+    : [...DEFAULT_HOMEPAGE_MULTI_PING_TASK_IDS];
+}
+
+export function retainKnownPingTaskIds(
+  ids: number[],
+  knownIds: ReadonlySet<number> | undefined,
+): number[] {
+  return knownIds ? ids.filter((id) => knownIds.has(id)) : ids;
+}
+
+export function cleanDeletedHomepagePingTasks(
+  settings: ThemeSettings & Record<string, unknown>,
+  knownIds: ReadonlySet<number>,
+) {
+  const cleaned = { ...settings };
+  const defaults = normalizeDefaultHomepagePingTaskIds(settings.homepageMultiPingTaskIds);
+  const availableDefaults = retainKnownPingTaskIds(defaults, knownIds);
+  if (availableDefaults.length !== defaults.length) {
+    cleaned.homepageMultiPingTaskIds = availableDefaults;
   }
-  return selected.slice(0, HOMEPAGE_MULTI_PING_TASK_COUNT);
+  if (Array.isArray(settings.homepageIpv6PingTaskIds)) {
+    cleaned.homepageIpv6PingTaskIds = settings.homepageIpv6PingTaskIds.map((id) => knownIds.has(id) ? id : 0);
+  }
+  if (settings.homepagePingTaskIdsByClient) {
+    cleaned.homepagePingTaskIdsByClient = Object.fromEntries(
+      Object.entries(normalizeHomepagePingTaskIdsByClient(settings.homepagePingTaskIdsByClient))
+        .map(([uuid, ids]) => [uuid, retainKnownPingTaskIds(ids, knownIds)]),
+    );
+  }
+  if (settings.homepagePingBindings) {
+    cleaned.homepagePingBindings = Object.fromEntries(
+      Object.entries(settings.homepagePingBindings).filter(([id]) => knownIds.has(Number(id))),
+    );
+  }
+  if (typeof settings.homepagePingTask === "number" && !knownIds.has(settings.homepagePingTask)) {
+    delete cleaned.homepagePingTask;
+  }
+  return cleaned;
 }
 
 const invertedBindingsCache = new WeakMap<HomepagePingTaskBindings, Map<string, number>>();

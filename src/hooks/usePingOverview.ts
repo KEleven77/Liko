@@ -24,6 +24,7 @@ import {
   isHomepageMultiPingConfigured,
   resolveHomepagePingSelections,
   resolveIpv6HomepageTaskIds,
+  retainKnownPingTaskIds,
   sortHomepagePingTaskIds,
   type HomepagePingTaskBindings,
   type HomepagePingTaskIdsByClient,
@@ -1219,31 +1220,35 @@ export function useHomepagePingOverview(viewMode: NodeViewMode) {
     themeSettings.enableHomepageMultiPing,
     themeSettings.homepageMultiPingTaskIds,
   );
-  const requestedBindings =
-    requestMode === "single"
-      ? themeSettings.homepagePingBindings
-      : EMPTY_BINDINGS;
-  const requestedMultiTaskIds =
-    requestMode === "multi"
-      ? themeSettings.homepageMultiPingTaskIds
-      : EMPTY_TASK_IDS;
   const nodeMeta = useAllNodeMeta();
   const publicTasks = usePublicPingTasks(themeSettings.isReady && effectiveUuids.length > 0 &&
-    (requestMode === "multi" || effectiveUuids.some((uuid) => themeSettings.homepagePingTaskIdsByClient[uuid]?.length)));
+    (themeSettings.enableHomepageMultiPing || Object.keys(themeSettings.homepagePingBindings).length > 0 ||
+      effectiveUuids.some((uuid) => themeSettings.homepagePingTaskIdsByClient[uuid]?.length)));
+  const knownIds = useMemo(() => publicTasks.data && new Set(publicTasks.data.map((task) => task.id)), [publicTasks.data]);
+  const requestedBindings = useMemo(() => {
+    if (requestMode !== "single") return EMPTY_BINDINGS;
+    const bindings = themeSettings.homepagePingBindings;
+    return knownIds ? Object.fromEntries(Object.entries(bindings).filter(([id]) => knownIds.has(Number(id)))) : bindings;
+  }, [requestMode, themeSettings.homepagePingBindings, knownIds]);
+  const requestedMultiTaskIds = useMemo(() => requestMode === "multi"
+    ? retainKnownPingTaskIds(themeSettings.homepageMultiPingTaskIds, knownIds)
+    : EMPTY_TASK_IDS, [requestMode, themeSettings.homepageMultiPingTaskIds, knownIds]);
   const requestedTaskIdsByClient = useMemo(() => {
     const selections = { ...themeSettings.homepagePingTaskIdsByClient };
     if (!publicTasks.data) return selections;
     for (const uuid of effectiveUuids) {
-      if (Object.hasOwn(selections, uuid)) selections[uuid] = sortHomepagePingTaskIds(selections[uuid]!, publicTasks.data);
+      if (Object.hasOwn(selections, uuid)) {
+        selections[uuid] = sortHomepagePingTaskIds(retainKnownPingTaskIds(selections[uuid]!, knownIds), publicTasks.data);
+      }
     }
-    if (requestMode !== "multi") return selections;
+    if (!themeSettings.enableHomepageMultiPing) return selections;
     for (const node of nodeMeta) {
       if (!effectiveUuids.includes(node.uuid) || Object.hasOwn(selections, node.uuid)) continue;
       const ids = resolveIpv6HomepageTaskIds(node.uuid, node.ipv6, requestedMultiTaskIds, publicTasks.data, themeSettings.homepageIpv6PingTaskIds);
-      selections[node.uuid] = sortHomepagePingTaskIds(ids, publicTasks.data);
+      if (ids.length > 0 || requestMode === "multi") selections[node.uuid] = sortHomepagePingTaskIds(ids, publicTasks.data);
     }
     return selections;
-  }, [themeSettings.homepagePingTaskIdsByClient, themeSettings.homepageIpv6PingTaskIds, requestMode, publicTasks.data, nodeMeta, effectiveUuids, requestedMultiTaskIds]);
+  }, [themeSettings.homepagePingTaskIdsByClient, themeSettings.homepageIpv6PingTaskIds, themeSettings.enableHomepageMultiPing, requestMode, publicTasks.data, knownIds, nodeMeta, effectiveUuids, requestedMultiTaskIds]);
   const hasRequestedVisiblePing =
     resolvePingAssignmentKey(
       effectiveUuids,
