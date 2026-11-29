@@ -1,14 +1,14 @@
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowDown, ArrowUp, ListFilter } from "lucide-react";
+import { ArrowDown, ArrowUp, Zap } from "lucide-react";
 import { clsx } from "clsx";
-import { Flag } from "@/components/ui/Flag";
 import { useNodeCardModel } from "@/hooks/useNodeCardModel";
 import { useThemeSettings } from "@/hooks/useThemeSettings";
 import { formatBytes } from "@/utils/format";
 import { tagHue } from "@/utils/tagColor";
 import { MultiPingStatus } from "./MultiPingStatus";
+import { CardRegionBadge } from "./CardRegionBadge";
 import { NodeTodayTrafficPopover } from "./NodeTodayTrafficPopover";
 import { formatCompactExpire, formatCompactPercent, formatCompactUptime } from "./nodeCardShared";
 import type { NodeInfo, NodeMetrics } from "@/types/komari";
@@ -20,14 +20,47 @@ function clamp01(value: number) {
   return Math.max(0, Math.min(1, value));
 }
 
-function CompactGauge({
+const CompactRateTrend = memo(function CompactRateTrend({ rate, online }: { rate: number; online: boolean }) {
+  const [samples, setSamples] = useState<number[]>([]);
+  useEffect(() => {
+    if (online && Number.isFinite(rate)) {
+      setSamples((previous) => [...previous.slice(-9), rate]);
+    } else {
+      setSamples([]);
+    }
+  }, [rate, online]);
+
+  let points = "";
+  if (online && samples.length >= 2) {
+    const low = Math.min(...samples);
+    const span = Math.max(1, Math.max(...samples) - low);
+    points = samples.map((sample, i) =>
+      `${i * 100 / (samples.length - 1)},${14 - 12 * (sample - low) / span}`,
+    ).join(" ");
+  }
+  return (
+    <svg className="preview-node-rate-trend" viewBox="0 0 100 16" preserveAspectRatio="none" aria-hidden="true">
+      {points && <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.4" vectorEffect="non-scaling-stroke" strokeLinecap="round" strokeLinejoin="round" />}
+    </svg>
+  );
+});
+
+function formatGaugeCapacity(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return undefined;
+  const [amount, unit] = formatBytes(bytes).split(" ");
+  return `${Number(amount)}${unit === "B" ? unit : unit.slice(0, -1)}`;
+}
+
+const CompactGauge = memo(function CompactGauge({
   label,
+  capacity,
   value,
   detail,
   color,
   fraction,
 }: {
   label: string;
+  capacity?: string;
   value: string;
   detail?: string;
   color: string;
@@ -45,45 +78,60 @@ function CompactGauge({
       title={detail ? `${label} ${value} · ${detail}` : `${label} ${value}`}
     >
       <strong className="compact-node-gauge-ring tabular">{value}</strong>
-      <span className="compact-node-gauge-label">{label}</span>
+      <span className="compact-node-gauge-label">
+        {label}{capacity && <span className="compact-node-gauge-capacity"> · {capacity}</span>}
+      </span>
     </div>
   );
-}
+});
 
 const CompactNodeVitals = memo(function CompactNodeVitals({
-  node,
+  cpuCores,
+  cpuPct,
+  ramPct,
+  ramUsed,
+  ramTotal,
+  diskPct,
+  diskUsed,
+  diskTotal,
+  load1,
+  load5,
+  load15,
   loadFraction,
-}: {
-  node: CompactNode;
+}: Pick<CompactNode, "cpuPct" | "ramPct" | "ramUsed" | "ramTotal" | "diskPct" | "diskUsed" | "diskTotal" | "load1" | "load5" | "load15"> & {
+  cpuCores: number;
   loadFraction: number;
 }) {
   return (
     <div className="compact-node-vitals">
       <CompactGauge
         label="CPU"
-        value={formatCompactPercent(node.cpuPct)}
-        detail={`${node.cpu_cores || 0} 核`}
-        fraction={node.cpuPct / 100}
+        capacity={cpuCores > 0 ? `${cpuCores}核` : undefined}
+        value={formatCompactPercent(cpuPct)}
+        detail={`${cpuCores || 0} 核`}
+        fraction={cpuPct / 100}
         color="var(--progress-cpu)"
       />
       <CompactGauge
         label="内存"
-        value={formatCompactPercent(node.ramPct)}
-        detail={`${formatBytes(node.ramUsed)} / ${formatBytes(node.ramTotal)}`}
-        fraction={node.ramPct / 100}
+        capacity={formatGaugeCapacity(ramTotal)}
+        value={formatCompactPercent(ramPct)}
+        detail={`${formatBytes(ramUsed)} / ${formatBytes(ramTotal)}`}
+        fraction={ramPct / 100}
         color="var(--progress-memory)"
       />
       <CompactGauge
         label="磁盘"
-        value={formatCompactPercent(node.diskPct)}
-        detail={`${formatBytes(node.diskUsed)} / ${formatBytes(node.diskTotal)}`}
-        fraction={node.diskPct / 100}
+        capacity={formatGaugeCapacity(diskTotal)}
+        value={formatCompactPercent(diskPct)}
+        detail={`${formatBytes(diskUsed)} / ${formatBytes(diskTotal)}`}
+        fraction={diskPct / 100}
         color="var(--progress-disk)"
       />
       <CompactGauge
         label="负载"
-        value={node.load1.toFixed(2)}
-        detail={`${node.load5.toFixed(2)} / ${node.load15.toFixed(2)}`}
+        value={load1.toFixed(2)}
+        detail={`${load5.toFixed(2)} / ${load15.toFixed(2)}`}
         fraction={loadFraction}
         color="var(--progress-load)"
       />
@@ -100,12 +148,14 @@ export const CompactNodeCard = memo(function CompactNodeCard({
   size?: "compact" | "mini";
   showTodayTraffic?: boolean;
 }) {
+  const themeSettings = useThemeSettings();
+  const showBilling = themeSettings.isReady && (size !== "compact" || themeSettings.compactShowBilling);
   const model = useNodeCardModel(uuid, {
+    includeRemainingValue: showBilling,
     pingBucketCount: 20,
     includeMultiPing: true,
     multiPingLimit: 6,
   });
-  const themeSettings = useThemeSettings();
   const navigate = useNavigate();
   const openDetails = (event: React.MouseEvent<HTMLElement>) => {
     if (event.defaultPrevented || !(event.target instanceof Element)) return;
@@ -126,6 +176,7 @@ export const CompactNodeCard = memo(function CompactNodeCard({
     compactFooterTags: footerTags,
     compactRenewalPrice,
     remainingValue,
+    remainingValueInCny,
     isPriceVisible,
     expire,
     expireColor,
@@ -137,7 +188,9 @@ export const CompactNodeCard = memo(function CompactNodeCard({
   } = model;
   const isMini = size === "mini";
   const showTrafficTotal = themeSettings.isReady && (size !== "compact" || themeSettings.compactShowTrafficTotal);
-  const showBilling = themeSettings.isReady && (size !== "compact" || themeSettings.compactShowBilling);
+  const showAssetValue = showBilling && isPriceVisible;
+  const remainingLabel = `剩余 ${remainingValue ?? "—"}`;
+  const convertedLabel = remainingValueInCny ? ` (≈ ${remainingValueInCny})` : "";
   const showUptime = themeSettings.isReady && (size !== "compact" || themeSettings.compactShowUptime);
   // 开关关闭或节点离线时,完全跳过格式化工作。
   const uptimeLabel = showUptime && !isOffline ? formatCompactUptime(node.uptime) : "";
@@ -149,50 +202,79 @@ export const CompactNodeCard = memo(function CompactNodeCard({
   return (
     <article className={clsx("compact-node-card preview-node-v1", isMini && "mini-node-card is-mini-layout", isOffline && "is-offline")} onClick={openDetails}>
       <header className="preview-node-header">
-        <Flag region={node.region} size={isMini ? 20 : 24} />
+        <CardRegionBadge region={node.region} />
         <div className="preview-node-heading">
           <Link to={`/instance/${encodeURIComponent(node.uuid)}`} className="compact-node-title" title={node.name}>{node.name}</Link>
-          <span>{osName} · {node.arch || "—"}</span>
+          <span className="preview-node-meta">
+            <span>{osName} · {node.arch || "—"}</span>
+            {showBilling && !showAssetValue && <span className="preview-node-expiry" style={{ color: expireColor }}>{formatCompactExpire(expire)}</span>}
+          </span>
         </div>
         <span className={clsx("preview-node-status", isOffline && "is-offline")}>{isOffline ? "离线" : uptimeLabel || "在线"}</span>
       </header>
       <div className="preview-node-rates">
-        {[{ label: "上传", icon: <ArrowUp size={14} />, rate: upRate, total: node.trafficUp, tone: "var(--progress-cpu)" },
-          { label: "下载", icon: <ArrowDown size={14} />, rate: downRate, total: node.trafficDown, tone: "var(--status-success)" }].map(({label, icon, rate, total, tone}) => (
+        {[{ label: "上传", icon: <ArrowUp size={14} />, rate: upRate, sample: node.netUp, total: node.trafficUp, tone: "var(--progress-cpu)" },
+          { label: "下载", icon: <ArrowDown size={14} />, rate: downRate, sample: node.netDown, total: node.trafficDown, tone: "var(--status-success)" }].map(({label, icon, rate, sample, total, tone}) => (
           <div className="preview-node-rate" key={label} style={{"--rate-tone": tone} as CSSProperties}>
-            <span className="preview-node-rate-label">{icon}{label}</span>
+            <div className="preview-node-rate-head">
+              <span className="preview-node-rate-label">{icon}{label}</span>
+              {showTrafficTotal && <span className="preview-node-rate-total tabular" title={`累计 ${formatBytes(total)}`}>{formatBytes(total)}</span>}
+            </div>
             <strong className="tabular">{rate.value}<small>{rate.unit}</small></strong>
-            {showTrafficTotal && <span className="preview-node-muted">累计 {formatBytes(total)}</span>}
+            {!isMini && <CompactRateTrend rate={sample} online={!isOffline} />}
           </div>
         ))}
       </div>
-      <CompactNodeVitals node={node} loadFraction={loadFraction} />
+      <CompactNodeVitals
+        cpuCores={node.cpu_cores}
+        cpuPct={node.cpuPct}
+        ramPct={node.ramPct}
+        ramUsed={node.ramUsed}
+        ramTotal={node.ramTotal || node.mem_total}
+        diskPct={node.diskPct}
+        diskUsed={node.diskUsed}
+        diskTotal={node.diskTotal || node.disk_total}
+        load1={node.load1}
+        load5={node.load5}
+        load15={node.load15}
+        loadFraction={loadFraction}
+      />
       <section className="preview-node-network">
-        <div className="preview-node-section-head"><strong>网络质量</strong><span>最近 1 小时</span></div>
-        <div className="preview-node-network-labels"><span>线路</span><span aria-hidden="true" /><span>延迟</span><span>丢包率</span></div>
+        <div className="preview-node-network-labels">
+          <div className="preview-node-network-heading">
+            <strong>网络质量</strong><span className="preview-node-network-range" title="最近 1 小时">1h</span>
+          </div>
+          <span>延迟</span><span>丢包</span>
+        </div>
         <MultiPingStatus uuid={node.uuid} name={node.name} lines={homepagePingLines} />
       </section>
       <section className="preview-node-traffic" style={{"--compact-gauge-color": traffic.color, "--compact-gauge-fill": `${clamp01(traffic.fraction) * 100}%`} as CSSProperties}>
-        <div className="preview-node-section-head"><strong className="tabular">{traffic.detail}</strong><span className="tabular">{(traffic.fraction * 100).toFixed(2)}%</span></div>
+        <div className="preview-node-section-head preview-node-quota-head">
+          <span className="preview-node-traffic-label tabular" title="已用流量 / 配额"><strong>{traffic.detail}</strong>{size !== "compact" && showTodayTraffic && <NodeTodayTrafficPopover uuid={uuid} />}</span>
+          <span className="preview-node-quota-meta">{trafficResetLabel && <span>{trafficResetLabel}</span>}<strong className="tabular">{(traffic.fraction * 100).toFixed(2)}%</strong></span>
+        </div>
         <div className="compact-node-gauge-track" aria-hidden="true" />
-        <div className="preview-node-section-head preview-node-muted"><span className="preview-node-traffic-label">已用流量{size !== "compact" && showTodayTraffic && <NodeTodayTrafficPopover uuid={uuid} />}</span>{trafficResetLabel && <span>{trafficResetLabel}</span>}</div>
       </section>
       <footer className="preview-node-footer">
-        <div className="preview-node-footer-summary">
-        {showBilling && <div className="preview-node-cost">
-          {isPriceVisible && <strong className="tabular">{compactRenewalPrice || "免费"}</strong>}
-          <div><span style={{color: expireColor}}>{formatCompactExpire(expire)}</span>{isPriceVisible && remainingValue !== null && <span className="tabular">剩余 {remainingValue}</span>}</div>
+        {showAssetValue && <div className="preview-node-asset-value">
+          <strong className="preview-node-asset-price tabular">{compactRenewalPrice || "免费"}</strong>
+          <span className="preview-node-asset-details tabular" title={`${remainingLabel}${convertedLabel}`}>
+            <span>{remainingLabel}</span>
+            {convertedLabel && <span>{convertedLabel}</span>}
+          </span>
+          <strong className="preview-node-asset-expiry tabular" style={{ color: expireColor }} title="有效期">{formatCompactExpire(expire)}</strong>
         </div>}
-        {node.bandwidth?.trim() && <span className="preview-node-bandwidth" title={`带宽 ${node.bandwidth}`}><ListFilter size={15} aria-hidden="true" /><span>{node.bandwidth}</span></span>}
-        </div>
-        {previewTags.length > 0 && <div className="preview-node-tags">{previewTags.map((tag,index) => <span
-          key={`${tag.label}-${index}`}
-          className="compact-node-tag"
-          data-tag={tag.color}
-          data-long={tag.label.length > 4 || undefined}
-          title={tag.label}
-          style={tag.label === node.group ? undefined : { "--tag-hue": tagHue(tag.label) } as CSSProperties}
-        ><span>{tag.label}</span></span>)}</div>}
+        {(previewTags.length > 0 || node.bandwidth?.trim()) && <div className="preview-node-footer-summary">
+          {previewTags.length > 0 && <div className="preview-node-tags">{previewTags.map((tag,index) => <span
+            key={`${tag.label}-${index}`}
+            className="compact-node-tag"
+            data-tag={tag.color}
+            data-long={tag.label.length > 4 || undefined}
+            title={tag.label}
+            style={tag.label === node.group ? undefined : { "--tag-hue": tagHue(tag.label) } as CSSProperties}
+          ><span>{tag.label}</span></span>)}</div>}
+          {node.bandwidth?.trim() && <span className="preview-node-bandwidth" title={`带宽 ${node.bandwidth}`}><Zap size={13} aria-hidden="true" /><span>{node.bandwidth}</span></span>}
+        </div>}
       </footer>
     </article>
   );

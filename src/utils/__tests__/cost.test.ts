@@ -5,6 +5,7 @@ import {
   calculateCostSummary,
   convertCurrency,
   formatCnyMoney,
+  formatRemainingValueInCny,
   getExchangeRates,
   isCostRateApiUrlValid,
   normalizeCostIgnoredNodes,
@@ -16,6 +17,25 @@ import type { NodeInfo } from "@/types/komari";
 
 const RATES = { USD: 1, CNY: 7 };
 const RATES_X = { USD: 1, EUR: 0.9, CNY: 7 };
+
+describe("formatRemainingValueInCny", () => {
+  const now = Date.UTC(2026, 10, 29);
+  const billing = {
+    price: 10,
+    currency: "USD",
+    billing_cycle: "30",
+    expired_at: new Date(now + 15 * 86_400_000).toISOString(),
+  };
+
+  it("converts the prorated remaining value to CNY", () => {
+    expect(formatRemainingValueInCny(billing, RATES, now)).toBe(formatCnyMoney(35));
+  });
+
+  it("omits the equivalent for CNY aliases or when exchange rates are unavailable", () => {
+    expect(formatRemainingValueInCny({ ...billing, currency: "人民币" }, RATES, now)).toBeNull();
+    expect(formatRemainingValueInCny(billing, {}, now)).toBeNull();
+  });
+});
 
 describe("convertCurrency", () => {
   it("converts aliases across source and target currencies", () => {

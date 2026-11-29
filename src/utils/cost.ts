@@ -265,7 +265,7 @@ export function normalizeCostRateApiUrl(value: unknown): string {
   return raw && isCostRateApiUrlValid(raw) ? raw : DEFAULT_COST_RATE_API_URL;
 }
 
-function currencyCode(value: unknown) {
+export function currencyCode(value: unknown) {
   const raw = String(value ?? "").trim();
   // 未设置的货币默认按运营者的目标货币(CNY)算,而不是 USD——默认成 USD 会让没填货币、按 CNY 定价的
   // 节点在总额和剩余价值里被悄悄乘上 USD 汇率(约 7 倍)。
@@ -406,6 +406,18 @@ export function convertCurrency(
   if (!Number.isFinite(sourceRate) || sourceRate! <= 0 || !Number.isFinite(targetRate) || targetRate! <= 0) return null;
   const converted = (amount / sourceRate!) * targetRate!;
   return Number.isFinite(converted) ? converted : null;
+}
+
+export function formatRemainingValueInCny(
+  node: Pick<NodeInfo, "price" | "currency" | "billing_cycle" | "expired_at">,
+  rates: Record<string, number>,
+  now: number,
+) {
+  const source = currencyCode(node.currency);
+  if (!source || source === COST_TARGET_CURRENCY || !Number.isFinite(node.price) || (node.price < 0 && node.price !== -1)) return null;
+  const remaining = remainingCycleValue(Math.max(0, node.price), billingCycleDays(node.billing_cycle), node.expired_at, now);
+  const converted = convertCurrency(remaining, source, COST_TARGET_CURRENCY, rates);
+  return converted === null ? null : formatCnyMoney(converted);
 }
 
 export function calculateCostSummary(

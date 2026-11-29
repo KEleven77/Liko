@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { convertCurrency, getExchangeRates } from "@/utils/cost";
+import { convertCurrency, currencyCode, formatRemainingValueInCny, getExchangeRates } from "@/utils/cost";
 import { useFakePingFallback } from "@/hooks/useFakePing";
 import { useHourlyClock, useMinuteClock } from "@/hooks/useClock";
 import { useNodeCardSnapshots } from "@/hooks/useNode";
@@ -43,6 +43,7 @@ import {
 const EMPTY_PING_TASK_IDS: number[] = [];
 
 interface NodeCardModelOptions {
+  includeRemainingValue?: boolean;
   pingBucketCount?: number;
   includeMultiPing?: boolean;
   multiPingLimit?: number;
@@ -58,6 +59,7 @@ export function shouldRenderHomepagePingBars(
 export function useNodeCardModel(
   uuid: string,
   {
+    includeRemainingValue = false,
     pingBucketCount,
     includeMultiPing = false,
     multiPingLimit,
@@ -76,10 +78,13 @@ export function useNodeCardModel(
     costRateApiUrl,
   } = useThemeSettings();
   const { isPriceVisible } = usePriceVisibility();
+  const sourceCurrency = currencyCode(meta?.currency);
   const rateQuery = useQuery({
     queryKey: ["cost-rates", costRateApiUrl],
     queryFn: ({ signal }) => getExchangeRates(costRateApiUrl, { signal }),
-    enabled: isPriceVisible && cardCurrency !== "original" && !!meta && meta.price > 0,
+    enabled: isPriceVisible && !!meta && meta.price > 0 && (
+      cardCurrency !== "original" || (includeRemainingValue && !!sourceCurrency && sourceCurrency !== "CNY")
+    ),
     staleTime: 60 * 60 * 1000,
     retry: 1,
     notifyOnChangeProps: ["data"],
@@ -223,11 +228,12 @@ export function useNodeCardModel(
       isPriceVisible,
       renewalPrice: isPriceVisible ? formatRenewalPrice(billingMeta) : null,
       compactRenewalPrice: isPriceVisible ? formatCompactRenewalPrice(billingMeta) : null,
-      remainingValue: isPriceVisible ? formatRemainingValue(billingMeta, now) : null,
+      remainingValue: isPriceVisible && includeRemainingValue ? formatRemainingValue(meta, now) : null,
+      remainingValueInCny: isPriceVisible && includeRemainingValue ? formatRemainingValueInCny(meta, rates ?? {}, now) : null,
       osName: resolveOsInfo(meta.os).name,
       loadBaseline: meta.cpu_cores > 0 ? meta.cpu_cores : 4,
     };
-  }, [cardCurrency, isPriceVisible, meta, now, rates, showCardGroup]);
+  }, [cardCurrency, includeRemainingValue, isPriceVisible, meta, now, rates, showCardGroup]);
 
   // ping 派生的颜色只在 ping item 变化时才变。
   const pingModel = useMemo(
