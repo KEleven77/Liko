@@ -118,7 +118,7 @@ export const CompactNodeCard = memo(function CompactNodeCard({
   const model = useNodeCardModel(uuid, {
     pingBucketCount: 20,
     includeMultiPing: true,
-    multiPingLimit: size === "mini" ? 1 : 6,
+    multiPingLimit: 6,
   });
   const themeSettings = useThemeSettings();
   const navigate = useNavigate();

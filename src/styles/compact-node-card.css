@@ -524,10 +524,21 @@
 .is-mini-layout .preview-node-rate > strong { font-size: 22px; }
 .is-mini-layout .compact-node-vitals { gap: 8px 10px; }
 .is-mini-layout .compact-node-gauge-head { font-size: 11px; margin-bottom: 4px; }
+.preview-node-v1.is-mini-layout .multi-ping-status.is-table {
+  --mini-ping-row-height: 22px;
+  grid-auto-rows: var(--mini-ping-row-height);
+  row-gap: 0;
+}
 .is-mini-layout .preview-node-network-labels,
 .is-mini-layout .multi-ping-sparkline-row {
   grid-template-columns: minmax(38px, 0.65fr) minmax(16px, 1.15fr) 58px 36px;
   gap: 4px;
+}
+.preview-node-v1.is-mini-layout .multi-ping-sparkline-row { min-height: var(--mini-ping-row-height); }
+.preview-node-v1.is-mini-layout .multi-ping-sparkline-row > button { height: var(--mini-ping-row-height); }
+
+@media (pointer: coarse) {
+  .preview-node-v1.is-mini-layout .multi-ping-status.is-table { --mini-ping-row-height: 24px; }
 }
 .is-mini-layout .multi-ping-name,
 .is-mini-layout .multi-ping-sparkline-loss { font-size: 10px; }
