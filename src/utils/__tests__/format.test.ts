@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  formatBandwidthLabel,
   formatBytes,
   formatByteRate,
   formatByteRateLabel,
@@ -68,6 +69,25 @@ describe("formatTrafficRate", () => {
     expect(formatTrafficRateLabel(1_000_000)).toBe("8 Mbps");
     // 125 MB/s = 1 Gbps
     expect(formatTrafficRateLabel(125_000_000)).toBe("1 Gbps");
+  });
+});
+
+describe("formatBandwidthLabel", () => {
+  it.each([
+    ["500m", "500Mbps"],
+    ["1G", "1Gbps"],
+    [" 2.5 gbps ", "2.5Gbps"],
+    ["500 Mbps", "500Mbps"],
+    ["64k", "64Kbps"],
+    ["1T", "1Tbps"],
+    ["500 bps", "500bps"],
+    ["500", "500"],
+    ["50 MB/s", "50 MB/s"],
+    ["不限速", "不限速"],
+    ["   ", ""],
+    [undefined, ""],
+  ])("formats %s as %s", (input, expected) => {
+    expect(formatBandwidthLabel(input)).toBe(expected);
   });
 });
 

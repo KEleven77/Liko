@@ -18,6 +18,7 @@ import {
 import { usePublicConfig } from "@/hooks/usePublicConfig";
 import { useNodeMeta, useNodeMetrics, useNodeStoreStatus } from "@/hooks/useNode";
 import { useThemeSettings } from "@/hooks/useThemeSettings";
+import { formatBandwidthLabel } from "@/utils/format";
 
 const DEFAULT_PING_HOURS = 1;
 const loadPingChart = () => import("@/components/instance/PingChart").then((module) => ({ default: module.PingChart }));
@@ -106,6 +107,7 @@ export function Instance() {
     );
   }
 
+  const bandwidthLabel = formatBandwidthLabel(meta.bandwidth);
   return (
     <div className="instance-detail-page">
       <header className="instance-detail-header">
@@ -117,7 +119,7 @@ export function Instance() {
         <span className="sr-only">返回首页</span>
       </Link>
       <Flag region={meta.region} size={24} />
-      <div className="instance-detail-heading"><h1>{meta.name}</h1><span>{meta.os || "—"} · {meta.arch || "—"}{meta.bandwidth ? ` · ${meta.bandwidth}` : ""}</span></div>
+      <div className="instance-detail-heading"><h1>{meta.name}</h1><span>{meta.os || "—"} · {meta.arch || "—"}{bandwidthLabel ? ` · ${bandwidthLabel}` : ""}</span></div>
       <InstanceSwitcher currentUuid={uuid} />
       <div className="instance-chart-controls">
         <div className="instance-segmented instance-detail-tabs" role="group" aria-label="服务器详情视图">

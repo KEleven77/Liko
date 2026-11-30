@@ -91,6 +91,15 @@ export function formatTrafficRateLabel(bytesPerSec: number | undefined | null): 
   return `${rate.value} ${rate.unit}`;
 }
 
+export function formatBandwidthLabel(bandwidth: string | null | undefined): string {
+  const text = bandwidth?.trim() ?? "";
+  const match = /^(\d*\.?\d+)\s*(?:([kmgt])(?:bps)?|bps)$/i.exec(text);
+  if (!match) return text;
+
+  const [, value, prefix = ""] = match;
+  return `${value}${prefix.toUpperCase()}bps`;
+}
+
 export interface ByteRateDisplay {
   value: string;
   unit: string;

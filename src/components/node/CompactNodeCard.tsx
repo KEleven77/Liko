@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUp, Zap } from "lucide-react";
 import { clsx } from "clsx";
 import { useNodeCardModel } from "@/hooks/useNodeCardModel";
 import { useThemeSettings } from "@/hooks/useThemeSettings";
-import { formatBytes } from "@/utils/format";
+import { formatBandwidthLabel, formatBytes } from "@/utils/format";
 import { tagHue } from "@/utils/tagColor";
 import { MultiPingStatus } from "./MultiPingStatus";
 import { CardRegionBadge } from "./CardRegionBadge";
@@ -66,20 +66,31 @@ const CompactGauge = memo(function CompactGauge({
   color: string;
   fraction: number;
 }) {
-  const style = {
-    "--compact-gauge-color": color,
-    "--compact-gauge-fill": `${clamp01(fraction) * 100}%`,
-  } as CSSProperties;
+  const progress = clamp01(fraction);
 
   return (
     <div
       className="compact-node-gauge"
-      style={style}
       title={detail ? `${label} ${value} · ${detail}` : `${label} ${value}`}
     >
-      <strong className="compact-node-gauge-ring tabular">{value}</strong>
+      <strong className="compact-node-gauge-ring tabular">
+        <svg className="compact-node-gauge-arc" aria-hidden="true">
+          <circle cx="50%" cy="50%" stroke="var(--progress-bg)" />
+          {progress > 0 && (
+            <circle
+              cx="50%"
+              cy="50%"
+              pathLength={1}
+              stroke={color}
+              strokeDasharray={progress < 1 ? `${progress} 1` : undefined}
+              strokeLinecap="round"
+            />
+          )}
+        </svg>
+        {value}
+      </strong>
       <span className="compact-node-gauge-label">
-        {label}{capacity && <span className="compact-node-gauge-capacity"> · {capacity}</span>}
+        {capacity && <span className="compact-node-gauge-capacity">{capacity} · </span>}{label}
       </span>
     </div>
   );
@@ -187,6 +198,7 @@ export const CompactNodeCard = memo(function CompactNodeCard({
     osName,
   } = model;
   const isMini = size === "mini";
+  const bandwidthLabel = formatBandwidthLabel(node.bandwidth);
   const showTrafficTotal = themeSettings.isReady && (size !== "compact" || themeSettings.compactShowTrafficTotal);
   const showAssetValue = showBilling && isPriceVisible;
   const remainingLabel = `剩余 ${remainingValue ?? "—"}`;
@@ -264,7 +276,7 @@ export const CompactNodeCard = memo(function CompactNodeCard({
           </span>
           <strong className="preview-node-asset-expiry tabular" style={{ color: expireColor }} title="有效期">{formatCompactExpire(expire)}</strong>
         </div>}
-        {(previewTags.length > 0 || node.bandwidth?.trim()) && <div className="preview-node-footer-summary">
+        {(previewTags.length > 0 || bandwidthLabel) && <div className="preview-node-footer-summary">
           {previewTags.length > 0 && <div className="preview-node-tags">{previewTags.map((tag,index) => <span
             key={`${tag.label}-${index}`}
             className="compact-node-tag"
@@ -273,7 +285,7 @@ export const CompactNodeCard = memo(function CompactNodeCard({
             title={tag.label}
             style={tag.label === node.group ? undefined : { "--tag-hue": tagHue(tag.label) } as CSSProperties}
           ><span>{tag.label}</span></span>)}</div>}
-          {node.bandwidth?.trim() && <span className="preview-node-bandwidth" title={`带宽 ${node.bandwidth}`}><Zap size={13} aria-hidden="true" /><span>{node.bandwidth}</span></span>}
+          {bandwidthLabel && <span className="preview-node-bandwidth" title={`带宽 ${bandwidthLabel}`}><Zap size={13} aria-hidden="true" /><span>{bandwidthLabel}</span></span>}
         </div>}
       </footer>
     </article>

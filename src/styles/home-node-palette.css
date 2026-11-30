@@ -14,7 +14,7 @@
   --progress-cpu: #168bfa;
   --progress-disk: #ee963a;
   --home-panel-bg: #f0f4f8;
-  --home-server-card-bg: linear-gradient(180deg, #eff7ff 0%, #ffffff 40%);
+  --home-server-card-bg: linear-gradient(180deg, #e8f3ff 0%, #f2f8ff 100%);
   --home-server-card-border: #dfe9f3;
   --home-server-card-shadow: 0 1px 3px rgb(32 43 53 / 4%);
   --home-server-card-hover-border: #dfe9f3;
@@ -166,4 +166,3 @@
 
 .node-list-head { background: var(--surface-elev); }
 .node-list-row:not(.node-list-head):hover { background: var(--hover-bg); }
-
